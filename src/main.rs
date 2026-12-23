@@ -41,6 +41,12 @@ struct Container {
     losses: Vec<Loss>,
 }
 
+impl Container {
+    fn would_lose_something(&self) -> bool {
+        self.installed || !self.losses.is_empty()
+    }
+}
+
 fn main() {
     let (mut names, mut all, mut as_json) = (Vec::new(), false, false);
     for arg in std::env::args().skip(1) {
@@ -59,7 +65,7 @@ fn main() {
     } else {
         tell(&containers);
     }
-    exit(containers.iter().any(|c| !c.losses.is_empty()) as i32);
+    exit(containers.iter().any(Container::would_lose_something) as i32);
 }
 
 fn fail(why: &str) -> ! {
@@ -72,9 +78,19 @@ fn look_at_all(names: &[String], all: bool) -> Result<Vec<Container>, String> {
     let list = docker.get("/containers/json?all=1")?;
     let mut ids = Vec::new();
     for c in list.as_array().ok_or("Docker gave no list of containers.")? {
-        let own: Vec<&str> = c["Names"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).map(|n| n.trim_start_matches('/')).collect();
+        let own: Vec<&str> = c["Names"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|n| n.as_str())
+            .map(|n| n.trim_start_matches('/'))
+            .collect();
         let id = c["Id"].as_str().unwrap_or("");
-        if names.is_empty() || names.iter().any(|n| own.contains(&n.as_str()) || (n.len() >= 4 && id.starts_with(n.as_str()))) {
+        if names.is_empty()
+            || names
+                .iter()
+                .any(|n| own.contains(&n.as_str()) || (n.len() >= 4 && id.starts_with(n.as_str())))
+        {
             ids.push(id.to_string());
         }
     }
@@ -102,11 +118,21 @@ fn look_at(docker: &Docker, id: &str, all: bool) -> Result<Container, String> {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|m| (text(&m["Destination"]).trim_end_matches('/').to_string(), text(&m["Name"]), m["Type"] == "volume"))
+        .map(|m| {
+            (
+                text(&m["Destination"]).trim_end_matches('/').to_string(),
+                text(&m["Name"]),
+                m["Type"] == "volume",
+            )
+        })
         .collect();
     let mut places: Vec<String> = mounts.iter().map(|m| m.0.clone()).collect();
     places.extend(info["HostConfig"]["Tmpfs"].as_object().into_iter().flat_map(|t| t.keys().cloned()));
-    let on_purpose: Vec<String> = mounts.iter().filter(|m| !(m.2 && look::is_anonymous(&m.1))).map(|m| m.0.clone()).collect();
+    let on_purpose: Vec<String> = mounts
+        .iter()
+        .filter(|m| !(m.2 && look::is_anonymous(&m.1)))
+        .map(|m| m.0.clone())
+        .collect();
 
     let raw = docker.get(&format!("/containers/{id}/changes"))?;
     let changes: Vec<Change> = raw
@@ -123,6 +149,11 @@ fn look_at(docker: &Docker, id: &str, all: bool) -> Result<Container, String> {
         })
         .collect();
 
+    let installed = look::installed_by_hand(&changes);
+    let changes: Vec<Change> = changes
+        .into_iter()
+        .filter(|c| all || !installed || !look::is_software(&c.path))
+        .collect();
     let started = info["State"]["StartedAt"].as_str().and_then(seconds).unwrap_or(0);
     let mut losses = Vec::new();
     let mut left = MOST_FILES;
@@ -144,13 +175,29 @@ fn look_at(docker: &Docker, id: &str, all: bool) -> Result<Container, String> {
         let counted_all = looked == folder.files.len();
         if files > 0 || !counted_all {
             let near = look::near_miss(&folder.path, &on_purpose).cloned();
-            losses.push(Loss { path: folder.path, bytes, files: files + folder.files.len() - looked, counted_all, newest, volume: None, near });
+            losses.push(Loss {
+                path: folder.path,
+                bytes,
+                files: files + folder.files.len() - looked,
+                counted_all,
+                newest,
+                volume: None,
+                near,
+            });
         }
     }
     for (path, name, is_volume) in &mounts {
         if *is_volume && look::is_anonymous(name) {
             let near = look::near_miss(path, &on_purpose).cloned();
-            losses.push(Loss { path: path.clone(), bytes: 0, files: 0, counted_all: true, newest: 0, volume: Some(name.clone()), near });
+            losses.push(Loss {
+                path: path.clone(),
+                bytes: 0,
+                files: 0,
+                counted_all: true,
+                newest: 0,
+                volume: Some(name.clone()),
+                near,
+            });
         }
     }
     Ok(Container {
@@ -158,7 +205,7 @@ fn look_at(docker: &Docker, id: &str, all: bool) -> Result<Container, String> {
         image: text(&info["Config"]["Image"]),
         service: info["Config"]["Labels"]["com.docker.compose.service"].as_str().map(String::from),
         removed_when_stopped: info["HostConfig"]["AutoRemove"] == true,
-        installed: look::installed_by_hand(&changes),
+        installed,
         losses,
     })
 }
@@ -170,7 +217,11 @@ fn add_sizes_of_volumes(docker: &Docker, found: &mut [Container]) -> Result<(), 
     }
     let usage = docker.get("/system/df?type=volume")?;
     // Newer versions of Docker have a second name for the list
-    let list = usage["Volumes"].as_array().or(usage["VolumeUsage"]["Items"].as_array()).cloned().unwrap_or_default();
+    let list = usage["Volumes"]
+        .as_array()
+        .or(usage["VolumeUsage"]["Items"].as_array())
+        .cloned()
+        .unwrap_or_default();
     for c in found.iter_mut() {
         for l in c.losses.iter_mut().filter(|l| l.volume.is_some()) {
             if let Some(v) = list.iter().find(|v| v["Name"].as_str() == l.volume.as_deref()) {
@@ -188,7 +239,7 @@ fn tell(containers: &[Container]) {
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let paint = |code: &str, text: &str| if color { format!("\x1b[{code}m{text}\x1b[0m") } else { text.to_string() };
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    let bad: Vec<&Container> = containers.iter().filter(|c| !c.losses.is_empty()).collect();
+    let bad: Vec<&Container> = containers.iter().filter(|c| c.would_lose_something()).collect();
 
     for c in &bad {
         println!("{}  {}", paint("1", &c.name), paint("2", &look::printable(&c.image)));
@@ -207,14 +258,21 @@ fn tell(containers: &[Container]) {
             println!("  {}  {}", paint("33;1", &format!("{size:>7}")), look::printable(&l.path));
             println!("           {}", paint("2", &what));
             if let Some(near) = &l.near {
-                println!("           You mounted {}, but the data is in {}.", look::printable(near), look::printable(&l.path));
+                println!(
+                    "           You mounted {}, but the data is in {}.",
+                    look::printable(near),
+                    look::printable(&l.path)
+                );
             }
         }
         if c.installed {
             println!("           Software was installed in the running container. That is gone too.");
         }
         if c.removed_when_stopped {
-            println!("           {}", paint("31;1", "It was started with --rm: all this is gone as soon as it stops."));
+            println!(
+                "           {}",
+                paint("31;1", "It was started with --rm: all this is gone as soon as it stops.")
+            );
         }
         for l in &c.losses {
             if l.path != "/" {
@@ -228,12 +286,16 @@ fn tell(containers: &[Container]) {
         (0, 1) => println!("Nothing to lose: everything that this container wrote is in a volume or on the host."),
         (0, n) => println!("Nothing to lose: everything that these {n} containers wrote is in a volume or on the host."),
         (b, n) => {
-            println!("{b} of {n} container{} would lose data when recreated, for example by an update.", if n == 1 { "" } else { "s" });
-            println!("Save it first. Then give the path a volume with a name in your compose file:");
-            let c = bad[0];
-            let l = &c.losses[0];
-            println!("\n  services:\n    {}:\n      volumes:\n        - {}:{}", c.service.as_ref().unwrap_or(&c.name), "data", look::printable(&l.path));
-            println!("  volumes:\n    data:");
+            println!(
+                "{b} of {n} container{} would lose data when recreated, for example by an update.",
+                if n == 1 { "" } else { "s" }
+            );
+            let mut paths = bad.iter().flat_map(|c| c.losses.iter().map(move |l| (c, l)));
+            if let Some((c, l)) = paths.find(|(_, l)| l.path != "/") {
+                println!("Save it first. Then give the path a volume with a name in your compose file:");
+                println!("\n  services:\n    {}:\n      volumes:", c.service.as_ref().unwrap_or(&c.name));
+                println!("        - data:{}\n  volumes:\n    data:", look::printable(&l.path));
+            }
         }
     }
 }

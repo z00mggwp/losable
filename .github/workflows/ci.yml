@@ -8,10 +8,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo fmt; cargo clippy --all-targets -- -D warnings && cargo test
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: setup, path: "." , include-hidden-files: false }
+      - run: cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked
   real:
     strategy:
       fail-fast: false
@@ -20,7 +17,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: cargo build --release && docker version -f '{{.Server.Version}}'
+      - run: cargo build --release --locked && docker version -f '{{.Server.Version}}'
       - run: python3 tests/real.py target/release/losable
   build:
     strategy:
@@ -31,7 +28,7 @@ jobs:
       - run: |
           T=${{ matrix.target }}-unknown-linux-musl
           rustup target add $T
-          RUSTFLAGS="-Clinker=rust-lld -Clink-self-contained=yes" cargo build --release --target $T
+          RUSTFLAGS="-Clinker=rust-lld -Clink-self-contained=yes" cargo build --release --locked --target $T
           mkdir out && cp LICENSE README.md target/$T/release/losable out/
           file out/losable
           tar -C out -czf losable-linux-${{ matrix.target }}.tar.gz losable LICENSE README.md

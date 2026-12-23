@@ -22,19 +22,49 @@ pub struct Folder {
 
 /// Written again at every start, or worth nothing
 pub fn is_noise(path: &str) -> bool {
-    const FOLDERS: [&str; 14] = [
-        "/tmp/", "/var/tmp/", "/run/", "/var/run/", "/dev/", "/proc/", "/sys/", "/var/cache/", "/var/log/", "/root/.cache/",
-        "/var/lib/apt/", "/var/lib/dpkg/", "/lib/apk/", "/usr/lib/apk/",
+    const FOLDERS: [&str; 15] = [
+        "/tmp/",
+        "/var/tmp/",
+        "/run/",
+        "/var/run/",
+        "/dev/",
+        "/proc/",
+        "/sys/",
+        "/var/cache/",
+        "/var/log/",
+        "/root/.cache/",
+        "/var/lib/apt/",
+        "/var/lib/dpkg/",
+        "/lib/apk/",
+        "/usr/lib/apk/",
+        "/etc/apk/",
     ];
     const FILES: [&str; 11] = [
-        "/.dockerenv", "/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/etc/mtab", "/etc/ld.so.cache", "/etc/passwd", "/etc/passwd-",
-        "/etc/group", "/etc/group-", "/etc/shadow",
+        "/.dockerenv",
+        "/etc/hosts",
+        "/etc/hostname",
+        "/etc/resolv.conf",
+        "/etc/mtab",
+        "/etc/ld.so.cache",
+        "/etc/passwd",
+        "/etc/passwd-",
+        "/etc/group",
+        "/etc/group-",
+        "/etc/shadow",
     ];
-    const HISTORY: [&str; 6] = [".bash_history", ".ash_history", ".sh_history", ".python_history", ".psql_history", ".viminfo"];
+    const HISTORY: [&str; 6] = [
+        ".bash_history",
+        ".ash_history",
+        ".sh_history",
+        ".python_history",
+        ".psql_history",
+        ".viminfo",
+    ];
     let name = path.rsplit('/').next().unwrap_or("");
     FOLDERS.iter().any(|f| path.starts_with(f))
         || FILES.contains(&path)
         || HISTORY.contains(&name)
+        || name == "docker-init"
         || path.contains("/__pycache__/")
         || path.contains("/.cache/")
         || name.ends_with(".pid")
@@ -44,9 +74,30 @@ pub fn is_noise(path: &str) -> bool {
 
 /// Somebody used the package manager in the running container
 pub fn installed_by_hand(changes: &[Change]) -> bool {
-    const LISTS: [&str; 5] =
-        ["/var/lib/dpkg/status", "/lib/apk/db/installed", "/usr/lib/apk/db/installed", "/var/lib/rpm/rpmdb.sqlite", "/usr/lib/sysimage/rpm/rpmdb.sqlite"];
+    const LISTS: [&str; 5] = [
+        "/var/lib/dpkg/status",
+        "/lib/apk/db/installed",
+        "/usr/lib/apk/db/installed",
+        "/var/lib/rpm/rpmdb.sqlite",
+        "/usr/lib/sysimage/rpm/rpmdb.sqlite",
+    ];
     changes.iter().any(|c| c.kind != Kind::Deleted && LISTS.contains(&c.path.as_str()))
+}
+
+/// Where a package manager puts its files. When it was used, they say nothing more than that.
+pub fn is_software(path: &str) -> bool {
+    const FOLDERS: [&str; 9] = [
+        "/usr/bin/",
+        "/usr/sbin/",
+        "/usr/lib/",
+        "/usr/libexec/",
+        "/usr/share/",
+        "/usr/include/",
+        "/lib/",
+        "/bin/",
+        "/sbin/",
+    ];
+    FOLDERS.iter().any(|f| path.starts_with(f))
 }
 
 fn parent(path: &str) -> &str {
@@ -77,7 +128,10 @@ pub fn folders(changes: &[Change], mounts: &[String], noise_too: bool) -> Vec<Fo
             continue;
         }
         // A folder that was only made to put a volume there
-        if mounts.iter().any(|m| m == path || m.starts_with(&format!("{path}/")) || path.starts_with(&format!("{m}/"))) {
+        if mounts
+            .iter()
+            .any(|m| m == path || m.starts_with(&format!("{path}/")) || path.starts_with(&format!("{m}/")))
+        {
             continue;
         }
         // The outermost folder that did not come with the image says best what this is
@@ -105,14 +159,20 @@ pub fn is_anonymous(volume: &str) -> bool {
 
 /// A mount that is close to the right place, but not there
 pub fn near_miss<'a>(wanted: &str, mounts: &'a [String]) -> Option<&'a String> {
-    mounts.iter().find(|m| m.starts_with(&format!("{wanted}/")) || (parent(m) == parent(wanted) && parent(m) != "/"))
+    mounts
+        .iter()
+        .find(|m| m.starts_with(&format!("{wanted}/")) || (parent(m) == parent(wanted) && parent(m) != "/"))
 }
 
 pub fn size(bytes: u64) -> String {
     let mut n = bytes as f64;
     for unit in ["B", "kB", "MB", "GB"] {
         if n < 999.5 {
-            return if unit == "B" || n >= 9.95 { format!("{n:.0} {unit}") } else { format!("{n:.1} {unit}") };
+            return if unit == "B" || n >= 9.95 {
+                format!("{n:.0} {unit}")
+            } else {
+                format!("{n:.1} {unit}")
+            };
         }
         n /= 1000.0;
     }
@@ -154,25 +214,41 @@ mod tests {
                     "C" => Kind::Modified,
                     _ => Kind::Deleted,
                 };
-                Change { path: l[2..].to_string(), kind }
+                Change {
+                    path: l[2..].to_string(),
+                    kind,
+                }
             })
             .collect()
     }
 
     fn look(list: &[&str], mounts: &[&str]) -> Vec<(String, usize)> {
         let mounts: Vec<String> = mounts.iter().map(|m| m.to_string()).collect();
-        folders(&changes(list), &mounts, false).into_iter().map(|f| (f.path, f.files.len())).collect()
+        folders(&changes(list), &mounts, false)
+            .into_iter()
+            .map(|f| (f.path, f.files.len()))
+            .collect()
     }
 
     #[test]
     fn new_folder() {
-        let list = ["C /srv", "A /srv/app", "A /srv/app/data", "A /srv/app/data/a", "A /srv/app/data/b", "A /srv/app/log.txt"];
+        let list = [
+            "C /srv",
+            "A /srv/app",
+            "A /srv/app/data",
+            "A /srv/app/data/a",
+            "A /srv/app/data/b",
+            "A /srv/app/log.txt",
+        ];
         assert_eq!(look(&list, &[]), [("/srv/app".to_string(), 3)]);
     }
 
     #[test]
     fn file_in_a_folder_of_the_image() {
-        assert_eq!(look(&["C /opt", "C /opt/app", "C /opt/app/settings.json"], &[]), [("/opt/app".to_string(), 1)]);
+        assert_eq!(
+            look(&["C /opt", "C /opt/app", "C /opt/app/settings.json"], &[]),
+            [("/opt/app".to_string(), 1)]
+        );
         assert_eq!(look(&["A /dump.sql"], &[]), [("/".to_string(), 1)]);
     }
 
@@ -191,7 +267,16 @@ mod tests {
 
     #[test]
     fn noise_and_deleted_files() {
-        let list = ["C /etc", "C /etc/hosts", "A /tmp/x", "A /run/nginx.pid", "D /srv/gone", "C /var", "C /var/log", "A /var/log/x.log"];
+        let list = [
+            "C /etc",
+            "C /etc/hosts",
+            "A /tmp/x",
+            "A /run/nginx.pid",
+            "D /srv/gone",
+            "C /var",
+            "C /var/log",
+            "A /var/log/x.log",
+        ];
         assert_eq!(look(&list, &[]), []);
         assert!(!is_noise("/srv/tmp/x") && !is_noise("/tmpfiles"));
     }
@@ -200,6 +285,7 @@ mod tests {
     fn packages() {
         assert!(installed_by_hand(&changes(&["C /var/lib/dpkg/status"])));
         assert!(!installed_by_hand(&changes(&["A /srv/x"])));
+        assert!(is_software("/usr/bin/curl") && !is_software("/usr/local/bin/mine") && !is_software("/library/x"));
     }
 
     #[test]
@@ -212,16 +298,28 @@ mod tests {
     fn almost_the_right_place() {
         let m = vec!["/var/lib/postgresql/data".to_string(), "/etc/x".to_string()];
         assert_eq!(near_miss("/var/lib/postgresql", &m), Some(&m[0]));
-        assert_eq!(near_miss("/var/lib/mysql", &["/var/lib/mysqll".to_string()]).map(|s| s.as_str()), Some("/var/lib/mysqll"));
+        assert_eq!(
+            near_miss("/var/lib/mysql", &["/var/lib/mysqll".to_string()]).map(|s| s.as_str()),
+            Some("/var/lib/mysqll")
+        );
         assert_eq!(near_miss("/data", &m), None);
         assert_eq!(near_miss("/data", &["/config".to_string()]), None);
     }
 
     #[test]
     fn words() {
-        assert_eq!([size(0), size(999), size(1500), size(48_200_000), size(999_999)], ["0 B", "999 B", "1.5 kB", "48 MB", "1.0 MB"]);
-        assert_eq!([ago(5), ago(60), ago(7300), ago(200000)], ["just now", "1 minute ago", "2 hours ago", "2 days ago"]);
-        assert_eq!([quote("/a/b-1"), quote("/my data"), quote("it's")], ["/a/b-1", "'/my data'", "'it'\\''s'"]);
+        assert_eq!(
+            [size(0), size(999), size(1500), size(48_200_000), size(999_999)],
+            ["0 B", "999 B", "1.5 kB", "48 MB", "1.0 MB"]
+        );
+        assert_eq!(
+            [ago(5), ago(60), ago(7300), ago(200000)],
+            ["just now", "1 minute ago", "2 hours ago", "2 days ago"]
+        );
+        assert_eq!(
+            [quote("/a/b-1"), quote("/my data"), quote("it's")],
+            ["/a/b-1", "'/my data'", "'it'\\''s'"]
+        );
         assert_eq!(printable("a\x1b[2Jb\n"), "a?[2Jb?");
     }
 }

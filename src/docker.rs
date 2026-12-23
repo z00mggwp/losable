@@ -20,7 +20,9 @@ impl Docker {
         if let Ok(host) = std::env::var("DOCKER_HOST") {
             return match host.strip_prefix("unix://") {
                 Some(path) => Ok(Docker { socket: path.into() }),
-                None => Err(format!("DOCKER_HOST is {host}. losable can only use a unix:// socket: run it on the machine with the containers.")),
+                None => Err(format!(
+                    "DOCKER_HOST is {host}. losable can only use a unix:// socket: run it on the machine with the containers."
+                )),
             };
         }
         let mut places = vec![PathBuf::from("/var/run/docker.sock")];
@@ -47,9 +49,16 @@ impl Docker {
         write!(stream, "{method} {path} HTTP/1.0\r\nHost: docker\r\n\r\n").map_err(broken)?;
         let mut all = Vec::new();
         stream.read_to_end(&mut all).map_err(broken)?;
-        let end = all.windows(4).position(|w| w == b"\r\n\r\n").ok_or("Docker gave an answer without a header.")?;
+        let end = all
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .ok_or("Docker gave an answer without a header.")?;
         let header = String::from_utf8_lossy(&all[..end]).into_owned();
-        let status = header.split_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or("Docker gave an answer without a status.")?;
+        let status = header
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .ok_or("Docker gave an answer without a status.")?;
         Ok((status, header, all.split_off(end + 4)))
     }
 
@@ -68,7 +77,9 @@ impl Docker {
         if status != 200 {
             return None;
         }
-        let line = header.lines().find(|l| l.to_ascii_lowercase().starts_with("x-docker-container-path-stat:"))?;
+        let line = header
+            .lines()
+            .find(|l| l.to_ascii_lowercase().starts_with("x-docker-container-path-stat:"))?;
         let v: Value = serde_json::from_slice(&base64(line.split_once(':')?.1.trim())).ok()?;
         Some(Stat {
             size: v["size"].as_u64().unwrap_or(0),

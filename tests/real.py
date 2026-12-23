@@ -56,7 +56,7 @@ _, raw = losable("--json")
 found = {c["service"]: c for c in json.loads(raw)}
 assert found["web"]["losable"] == [] and found["good"]["losable"] == []
 assert found["typo"]["losable"][0]["mounted_instead"] == "/var/lib/mysqll", found["typo"]
-assert found["tools"]["software_installed"]
+assert found["tools"]["software_installed"] and [x["path"] for x in found["tools"]["losable"]] == ["/srv"], found["tools"]
 
 
 def predicted(service, path):
