@@ -24,7 +24,9 @@ shop-tools-1  alpine:3
            Software was installed in the running container. That is gone too.
   save it  docker cp shop-tools-1:/srv .
 
-3 of 7 containers would lose data when recreated, for example by an update.
+[two more]
+
+5 of 7 containers would lose data when recreated, for example by an update.
 Save it first. Then give the path a volume with a name in your compose file:
 
   services:

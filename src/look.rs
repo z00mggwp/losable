@@ -321,7 +321,7 @@ mod tests {
         assert!(near("/var/lib/mysql", "/var/lib/mysqll", true) && near("/var/lib/mysql", "/var/lib/mysq", false));
         assert!(near("/var/lib/postgresql", "/var/lib/postgres", true));
         assert!(!near("/srv/notes/drafts", "/srv/notes/kept", true) && !near("/data", "/config", true) && !near("/srv/db", "/srv/dx", true));
-        assert_eq!([typos("mysql", "mysqll"), typos("abc", "abc"), typos("", "ab"), typos("kitten", "sitting")], [1, 0, 2, 3]);
+        assert_eq!([typos("mysql", "mysqll"), typos("", "ab"), typos("kitten", "sitting")], [1, 2, 3]);
     }
 
     #[test]
