@@ -150,10 +150,7 @@ fn look_at(docker: &Docker, id: &str, all: bool) -> Result<Container, String> {
         .collect();
 
     let installed = look::installed_by_hand(&changes);
-    let changes: Vec<Change> = changes
-        .into_iter()
-        .filter(|c| all || !installed || !look::is_software(&c.path))
-        .collect();
+    let changes: Vec<Change> = changes.into_iter().filter(|c| all || !installed || !look::is_software(&c.path)).collect();
     let started = info["State"]["StartedAt"].as_str().and_then(seconds).unwrap_or(0);
     let mut losses = Vec::new();
     let mut left = MOST_FILES;
@@ -174,7 +171,7 @@ fn look_at(docker: &Docker, id: &str, all: bool) -> Result<Container, String> {
         }
         let counted_all = looked == folder.files.len();
         if files > 0 || !counted_all {
-            let near = look::near_miss(&folder.path, &on_purpose).cloned();
+            let near = look::near_miss(&folder.path, &on_purpose, false).cloned();
             losses.push(Loss {
                 path: folder.path,
                 bytes,
@@ -188,7 +185,7 @@ fn look_at(docker: &Docker, id: &str, all: bool) -> Result<Container, String> {
     }
     for (path, name, is_volume) in &mounts {
         if *is_volume && look::is_anonymous(name) {
-            let near = look::near_miss(path, &on_purpose).cloned();
+            let near = look::near_miss(path, &on_purpose, true).cloned();
             losses.push(Loss {
                 path: path.clone(),
                 bytes: 0,
@@ -290,8 +287,8 @@ fn tell(containers: &[Container]) {
                 "{b} of {n} container{} would lose data when recreated, for example by an update.",
                 if n == 1 { "" } else { "s" }
             );
-            let mut paths = bad.iter().flat_map(|c| c.losses.iter().map(move |l| (c, l)));
-            if let Some((c, l)) = paths.find(|(_, l)| l.path != "/") {
+            let paths = bad.iter().flat_map(|c| c.losses.iter().map(move |l| (c, l)));
+            if let Some((c, l)) = paths.filter(|(_, l)| l.path != "/").max_by_key(|(_, l)| l.bytes) {
                 println!("Save it first. Then give the path a volume with a name in your compose file:");
                 println!("\n  services:\n    {}:\n      volumes:", c.service.as_ref().unwrap_or(&c.name));
                 println!("        - data:{}\n  volumes:\n    data:", look::printable(&l.path));

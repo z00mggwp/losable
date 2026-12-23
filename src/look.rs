@@ -157,11 +157,30 @@ pub fn is_anonymous(volume: &str) -> bool {
     volume.len() == 64 && volume.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// A mount that is close to the right place, but not there
-pub fn near_miss<'a>(wanted: &str, mounts: &'a [String]) -> Option<&'a String> {
-    mounts
-        .iter()
-        .find(|m| m.starts_with(&format!("{wanted}/")) || (parent(m) == parent(wanted) && parent(m) != "/"))
+/// A mount that is close to the right place, but not there: inside of it, or with almost the same name
+pub fn near_miss<'a>(wanted: &str, mounts: &'a [String], look_inside: bool) -> Option<&'a String> {
+    let similar = |m: &str| {
+        let (a, b) = (&m[parent(m).len()..], &wanted[parent(wanted).len()..]);
+        parent(m) == parent(wanted) && a.len() > 4 && b.len() > 4 && (a.starts_with(b) || b.starts_with(a) || typos(a, b) <= 2)
+    };
+    let inside = format!("{wanted}/");
+    mounts.iter().find(|m| (look_inside && m.starts_with(&inside)) || similar(m))
+}
+
+/// How many letters have to change to make one word from the other
+fn typos(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.chars().enumerate() {
+        let mut corner = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let new = (corner + (x != *y) as usize).min(row[j] + 1).min(row[j + 1] + 1);
+            corner = row[j + 1];
+            row[j + 1] = new;
+        }
+    }
+    row[b.len()]
 }
 
 pub fn size(bytes: u64) -> String {
@@ -296,14 +315,13 @@ mod tests {
 
     #[test]
     fn almost_the_right_place() {
-        let m = vec!["/var/lib/postgresql/data".to_string(), "/etc/x".to_string()];
-        assert_eq!(near_miss("/var/lib/postgresql", &m), Some(&m[0]));
-        assert_eq!(
-            near_miss("/var/lib/mysql", &["/var/lib/mysqll".to_string()]).map(|s| s.as_str()),
-            Some("/var/lib/mysqll")
-        );
-        assert_eq!(near_miss("/data", &m), None);
-        assert_eq!(near_miss("/data", &["/config".to_string()]), None);
+        let near = |wanted: &str, mount: &str, inside: bool| near_miss(wanted, &["/etc/x".to_string(), mount.to_string()], inside).is_some();
+        assert!(near("/var/lib/postgresql", "/var/lib/postgresql/data", true));
+        assert!(!near("/srv/app", "/srv/app/db", false));
+        assert!(near("/var/lib/mysql", "/var/lib/mysqll", true) && near("/var/lib/mysql", "/var/lib/mysq", false));
+        assert!(near("/var/lib/postgresql", "/var/lib/postgres", true));
+        assert!(!near("/srv/notes/drafts", "/srv/notes/kept", true) && !near("/data", "/config", true) && !near("/srv/db", "/srv/dx", true));
+        assert_eq!([typos("mysql", "mysqll"), typos("abc", "abc"), typos("", "ab"), typos("kitten", "sitting")], [1, 0, 2, 3]);
     }
 
     #[test]

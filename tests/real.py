@@ -56,6 +56,7 @@ _, raw = losable("--json")
 found = {c["service"]: c for c in json.loads(raw)}
 assert found["web"]["losable"] == [] and found["good"]["losable"] == []
 assert found["typo"]["losable"][0]["mounted_instead"] == "/var/lib/mysqll", found["typo"]
+assert not any(x["mounted_instead"] for x in found["notes"]["losable"])
 assert found["tools"]["software_installed"] and [x["path"] for x in found["tools"]["losable"]] == ["/srv"], found["tools"]
 
 
