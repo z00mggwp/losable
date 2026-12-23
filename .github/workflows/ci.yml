@@ -1,0 +1,56 @@
+name: CI
+on:
+  push: { branches: [main], tags: ["v*"] }
+  pull_request:
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt; cargo clippy --all-targets -- -D warnings && cargo test
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: setup, path: "." , include-hidden-files: false }
+  real:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-22.04, ubuntu-24.04] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release && docker version -f '{{.Server.Version}}'
+      - run: python3 tests/real.py target/release/losable
+  build:
+    strategy:
+      matrix: { target: [x86_64, aarch64] }
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          T=${{ matrix.target }}-unknown-linux-musl
+          rustup target add $T
+          RUSTFLAGS="-Clinker=rust-lld -Clink-self-contained=yes" cargo build --release --target $T
+          mkdir out && cp LICENSE README.md target/$T/release/losable out/
+          file out/losable
+          tar -C out -czf losable-linux-${{ matrix.target }}.tar.gz losable LICENSE README.md
+      - if: matrix.target == 'x86_64'
+        run: ./out/losable
+        continue-on-error: false
+      - uses: actions/upload-artifact@v4
+        with: { name: "losable-${{ matrix.target }}", path: "*.tar.gz" }
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, real, build]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { merge-multiple: true, path: dist }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          grep -q "^version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+          cd dist && sha256sum * > SHA256SUMS && cd ..
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "$(awk '/^## /{n++} n==1 && !/^## /' CHANGELOG.md)"

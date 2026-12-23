@@ -1,0 +1,30 @@
+# Containers that keep their data well, and containers that don't
+services:
+  good:
+    image: postgres:17-alpine
+    environment: { POSTGRES_PASSWORD: test }
+    volumes: ["good:/var/lib/postgresql/data"]
+  noname:
+    image: postgres:17-alpine
+    environment: { POSTGRES_PASSWORD: test }
+  typo:
+    image: mariadb:11
+    environment: { MARIADB_ROOT_PASSWORD: test }
+    volumes: ["typo:/var/lib/mysqll"]
+  web:
+    image: nginx:alpine
+  notes:
+    image: alpine:3
+    command: sleep 9999
+    init: true
+    volumes: ["notes:/srv/notes/kept"]
+  folder:
+    image: alpine:3
+    command: sleep 9999
+    init: true
+    volumes: ["./host:/data"]
+  tools:
+    image: alpine:3
+    command: sleep 9999
+    init: true
+volumes: { good: , typo: , notes: }
